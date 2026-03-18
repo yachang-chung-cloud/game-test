@@ -1,0 +1,409 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>波鴿的護照飛行任務 - 外交部 LIFF 遊戲展示</title>
+    <!-- 引入 LIFF SDK (預留供後續串接使用) -->
+    <script src="https://static.line-scdn.net/liff/edge/2/sdk.js"></script>
+    <style>
+        body {
+            margin: 0;
+            padding: 0;
+            overflow: hidden;
+            background-color: #87CEEB; /* 天空藍 */
+            font-family: '微軟正黑體', Arial, sans-serif;
+            touch-action: none; /* 防止手機瀏覽器滑動重整 */
+        }
+        #gameCanvas {
+            display: block;
+            width: 100vw;
+            height: 100vh;
+        }
+        /* UI 介面設定 */
+        .ui-layer {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            display: flex;
+            flex-direction: column;
+            justify-content: center;
+            align-items: center;
+            pointer-events: none; /* 讓點擊穿透到 Canvas */
+            z-index: 10;
+        }
+        .panel {
+            background: rgba(255, 255, 255, 0.95);
+            padding: 20px 30px;
+            border-radius: 15px;
+            box-shadow: 0 5px 15px rgba(0,0,0,0.2);
+            text-align: center;
+            pointer-events: auto; /* 恢復點擊 */
+            max-width: 80%;
+        }
+        h1 { color: #0055A4; margin-top: 0; font-size: 24px; }
+        p { color: #333; font-size: 16px; line-height: 1.5; }
+        .btn {
+            background-color: #0055A4; /* 外交部藍色系 */
+            color: white;
+            border: none;
+            padding: 12px 24px;
+            font-size: 18px;
+            border-radius: 8px;
+            cursor: pointer;
+            margin-top: 15px;
+            font-weight: bold;
+            box-shadow: 0 4px 6px rgba(0,0,0,0.1);
+            transition: transform 0.1s;
+        }
+        .btn:active { transform: scale(0.95); }
+        #scoreBoard {
+            position: absolute;
+            top: 20px;
+            left: 20px;
+            font-size: 24px;
+            font-weight: bold;
+            color: #0055A4;
+            text-shadow: 2px 2px 0 #fff, -1px -1px 0 #fff, 1px -1px 0 #fff, -1px 1px 0 #fff;
+            z-index: 5;
+        }
+        /* 排行榜列表樣式 */
+        .leaderboard-list {
+            list-style: none;
+            padding: 0;
+            margin: 15px 0;
+            text-align: left;
+        }
+        .leaderboard-list li {
+            padding: 8px 0;
+            border-bottom: 1px dashed #ccc;
+            display: flex;
+            justify-content: space-between;
+        }
+        .leaderboard-list li span.name { font-weight: bold; color: #333; }
+        .leaderboard-list li span.score { color: #FF9900; font-weight: bold; }
+        .highlight { background-color: #FFF0D4; }
+        
+        .hidden { display: none !important; }
+    </style>
+</head>
+<body>
+
+    <!-- 遊戲分數 -->
+    <div id="scoreBoard">分數: 0</div>
+
+    <!-- 遊戲畫布 -->
+    <canvas id="gameCanvas"></canvas>
+
+    <!-- 開始畫面 -->
+    <div id="startScreen" class="ui-layer">
+        <div class="panel">
+            <h1>波鴿的飛行任務</h1>
+            <p>歡迎來到外交部！<br>在等待辦理護照的期間，陪波鴿一起飛行吧！</p>
+            <p style="font-size: 14px; color: #666;">操作方式：點擊螢幕讓飛機爬升，避開烏雲障礙物，收集星星獲得高分！</p>
+            <button class="btn" id="startBtn">開始遊戲</button>
+        </div>
+    </div>
+
+    <!-- 結束與排行榜畫面 -->
+    <div id="gameOverScreen" class="ui-layer hidden">
+        <div class="panel">
+            <h1>遊戲結束！</h1>
+            <p>你的得分：<span id="finalScore" style="color: #0055A4; font-size: 24px; font-weight: bold;">0</span></p>
+            
+            <h3 style="margin-bottom: 5px; color:#555;">🏆 本日等候區排行榜 🏆</h3>
+            <ul id="leaderboardList" class="leaderboard-list">
+                <!-- JS 動態生成 -->
+            </ul>
+
+            <button class="btn" id="restartBtn">再玩一次</button>
+            <button class="btn" style="background-color: #00c300; margin-top: 10px;" onclick="alert('實作時可喚起 LIFF Share Target Picker 將成績分享給好友！')">分享給好友</button>
+        </div>
+    </div>
+
+<script>
+    // --- LIFF 初始化 (模擬) ---
+    let playerName = "訪客";
+    // 實作時請解除下方註解並填入您的 LIFF ID
+    /*
+    liff.init({ liffId: "您的_LIFF_ID" }).then(() => {
+        if (liff.isLoggedIn()) {
+            liff.getProfile().then(profile => { playerName = profile.displayName; });
+        } else { liff.login(); }
+    });
+    */
+
+    // --- 遊戲核心邏輯 ---
+    const canvas = document.getElementById('gameCanvas');
+    const ctx = canvas.getContext('2d');
+    
+    // 設定 Canvas 尺寸符合螢幕
+    function resizeCanvas() {
+        canvas.width = window.innerWidth;
+        canvas.height = window.innerHeight;
+    }
+    window.addEventListener('resize', resizeCanvas);
+    resizeCanvas();
+
+    // 遊戲狀態與變數
+    let frames = 0;
+    let score = 0;
+    let gameActive = false;
+    let obstacles = [];
+    let stars =[];
+
+    // 載入波鴿飛機圖片
+    const bocaImg = new Image();
+    bocaImg.src = "https://storage.googleapis.com/aiii-storage-public/Jo/Boca/boca_airplane.png";
+
+    // 玩家物件 (波鴿飛機)
+    const player = {
+        x: 50,
+        y: canvas.height / 2,
+        width: 100, // 根據比例縮放
+        height: 60,
+        velocity: 0,
+        gravity: 0.25,      // 下墜重力
+        lift: -6,           // 點擊上升力道
+        
+        draw: function() {
+            if(bocaImg.complete) {
+                // 讓飛機根據速度有微微仰角/俯角
+                ctx.save();
+                ctx.translate(this.x + this.width/2, this.y + this.height/2);
+                ctx.rotate(Math.min(Math.max(this.velocity * 0.05, -0.5), 0.5));
+                ctx.drawImage(bocaImg, -this.width/2, -this.height/2, this.width, this.height);
+                ctx.restore();
+            } else {
+                // 圖片載入前的替代方塊
+                ctx.fillStyle = 'blue';
+                ctx.fillRect(this.x, this.y, this.width, this.height);
+            }
+        },
+        update: function() {
+            this.velocity += this.gravity;
+            this.y += this.velocity;
+            
+            // 碰到地板或天花板則遊戲結束
+            if (this.y + this.height >= canvas.height || this.y <= 0) {
+                gameOver();
+            }
+        },
+        flap: function() {
+            this.velocity = this.lift;
+        }
+    };
+
+    // 繪製星星的輔助函數
+    function drawStar(cx, cy, spikes, outerRadius, innerRadius) {
+        let rot = Math.PI / 2 * 3;
+        let x = cx, y = cy;
+        let step = Math.PI / spikes;
+        ctx.beginPath();
+        ctx.moveTo(cx, cy - outerRadius);
+        for (let i = 0; i < spikes; i++) {
+            x = cx + Math.cos(rot) * outerRadius;
+            y = cy + Math.sin(rot) * outerRadius;
+            ctx.lineTo(x, y);
+            rot += step;
+            x = cx + Math.cos(rot) * innerRadius;
+            y = cy + Math.sin(rot) * innerRadius;
+            ctx.lineTo(x, y);
+            rot += step;
+        }
+        ctx.lineTo(cx, cy - outerRadius);
+        ctx.closePath();
+        ctx.lineWidth = 2;
+        ctx.strokeStyle = '#DAA520';
+        ctx.stroke();
+        ctx.fillStyle = '#FFD700';
+        ctx.fill();
+    }
+
+    // 生成障礙物與星星
+    function handleObjects() {
+        // 每 120 幀產生一個障礙物 (烏雲柱)
+        if (frames % 120 === 0) {
+            let gap = 200; // 上下障礙物的縫隙大小
+            let topHeight = Math.random() * (canvas.height - gap - 50) + 20;
+            obstacles.push({
+                x: canvas.width,
+                y: 0,
+                width: 50,
+                height: topHeight,
+                passed: false
+            });
+            obstacles.push({
+                x: canvas.width,
+                y: topHeight + gap,
+                width: 50,
+                height: canvas.height - topHeight - gap,
+                passed: false
+            });
+        }
+
+        // 障礙物繪製與更新
+        for (let i = 0; i < obstacles.length; i++) {
+            let obs = obstacles[i];
+            obs.x -= 3; // 向左移動的速度
+            
+            // 繪製烏雲風格障礙物
+            ctx.fillStyle = '#556B2F'; // 深色障礙
+            ctx.fillRect(obs.x, obs.y, obs.width, obs.height);
+
+            // 碰撞偵測 (AABB) 稍微縮小碰撞框讓玩家不容易死
+            let hitBoxX = player.x + 10;
+            let hitBoxY = player.y + 10;
+            let hitBoxW = player.width - 20;
+            let hitBoxH = player.height - 20;
+
+            if (hitBoxX < obs.x + obs.width &&
+                hitBoxX + hitBoxW > obs.x &&
+                hitBoxY < obs.y + obs.height &&
+                hitBoxY + hitBoxH > obs.y) {
+                gameOver();
+            }
+
+            // 移除畫面外的障礙物
+            if (obs.x + obs.width < 0) {
+                obstacles.splice(i, 1);
+                i--;
+            }
+        }
+
+        // 每 90 幀產生一顆星星 (得分道具)
+        if (frames % 90 === 0) {
+            stars.push({
+                x: canvas.width,
+                y: Math.random() * (canvas.height - 100) + 50,
+                radius: 15
+            });
+        }
+
+        // 星星繪製與更新
+        for (let i = 0; i < stars.length; i++) {
+            let star = stars[i];
+            star.x -= 3.5; // 星星移動速度
+
+            drawStar(star.x, star.y, 5, star.radius, star.radius / 2);
+
+            // 吃到星星的碰撞偵測
+            let dx = (player.x + player.width/2) - star.x;
+            let dy = (player.y + player.height/2) - star.y;
+            let distance = Math.sqrt(dx * dx + dy * dy);
+
+            if (distance < player.height/2 + star.radius) {
+                score += 10; // 吃到星星得 10 分
+                document.getElementById('scoreBoard').innerText = "分數: " + score;
+                stars.splice(i, 1);
+                i--;
+                continue;
+            }
+
+            if (star.x + star.radius < 0) {
+                stars.splice(i, 1);
+                i--;
+            }
+        }
+    }
+
+    // 遊戲主迴圈
+    function loop() {
+        if (!gameActive) return;
+
+        // 清空畫布
+        ctx.clearRect(0, 0, canvas.width, canvas.height);
+        
+        // 簡單背景雲朵 (點綴用)
+        ctx.fillStyle = 'rgba(255,255,255,0.5)';
+        ctx.beginPath();
+        ctx.arc((frames % (canvas.width+200)) - 100, 100, 30, 0, Math.PI*2);
+        ctx.arc((frames*0.5 % (canvas.width+200)) - 100, 300, 40, 0, Math.PI*2);
+        ctx.fill();
+
+        player.update();
+        player.draw();
+        
+        handleObjects();
+        
+        frames++;
+        requestAnimationFrame(loop);
+    }
+
+    // 操控事件 (點擊/觸控螢幕)
+    function fly() {
+        if (gameActive) {
+            player.flap();
+        }
+    }
+    window.addEventListener('mousedown', fly);
+    window.addEventListener('touchstart', fly);
+
+    // 開始遊戲
+    document.getElementById('startBtn').addEventListener('click', () => {
+        document.getElementById('startScreen').classList.add('hidden');
+        resetGame();
+        gameActive = true;
+        loop();
+    });
+
+    // 重新開始
+    document.getElementById('restartBtn').addEventListener('click', () => {
+        document.getElementById('gameOverScreen').classList.add('hidden');
+        resetGame();
+        gameActive = true;
+        loop();
+    });
+
+    // 重置遊戲參數
+    function resetGame() {
+        player.y = canvas.height / 2;
+        player.velocity = 0;
+        obstacles = [];
+        stars =[];
+        frames = 0;
+        score = 0;
+        document.getElementById('scoreBoard').innerText = "分數: 0";
+    }
+
+    // 遊戲結束與產生排行榜
+    function gameOver() {
+        gameActive = false;
+        document.getElementById('finalScore').innerText = score;
+        document.getElementById('gameOverScreen').classList.remove('hidden');
+        generateLeaderboard();
+    }
+
+    // 模擬產生排行榜資料
+    function generateLeaderboard() {
+        // 模擬伺服器回傳的假資料
+        let dummyData =[
+            { name: "王小明", score: 150 },
+            { name: "李大媽", score: 120 },
+            { name: "Chris", score: 90 },
+            { name: "林同學", score: 60 }
+        ];
+
+        // 加入當前玩家分數
+        dummyData.push({ name: playerName + " (你)", score: score, isPlayer: true });
+        
+        // 依照分數排序 (由高到低)
+        dummyData.sort((a, b) => b.score - a.score);
+
+        // 取前 5 名顯示
+        let html = '';
+        for (let i = 0; i < Math.min(5, dummyData.length); i++) {
+            let rowClass = dummyData[i].isPlayer ? 'highlight' : '';
+            let medal = i === 0 ? '🥇' : (i === 1 ? '🥈' : (i === 2 ? '🥉' : (i+1)+'.'));
+            html += `<li class="${rowClass}">
+                        <span class="name">${medal} ${dummyData[i].name}</span>
+                        <span class="score">${dummyData[i].score} 分</span>
+                     </li>`;
+        }
+        document.getElementById('leaderboardList').innerHTML = html;
+    }
+</script>
+</body>
+</html>
